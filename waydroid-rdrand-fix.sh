@@ -2,17 +2,17 @@
 #
 # waydroid-rdrand-fix.sh
 #
-# Workaround para Waydroid cuando BoringSSL falla con "CRNGT failed." porque
-# RDRAND no es fiable en la CPU (p. ej. AMD Zen con el bug de RDRAND).
+# Workaround for Waydroid when BoringSSL fails with "CRNGT failed." because
+# RDRAND is unreliable on the host CPU (e.g., AMD Zen+ / Picasso RDRAND bug).
 #
-# Fuerza OPENSSL_ia32cap=~0x4000000000000000 (limpia el bit de RDRAND) en el
-# .rc de vendor mediante el overlay de usuario. No modifica las imagenes ni
-# libcrypto, por lo que la integridad FIPS queda intacta.
+# Sets OPENSSL_ia32cap=~0x4000000000000000 (clearing the RDRAND capability bit)
+# in the vendor init .rc via Waydroid's user overlay. Does not modify system
+# images or libcrypto.so, keeping FIPS integrity intact.
 #
-# El .rc se regenera a partir de la imagen de vendor actual, asi que tambien
-# sirve despues de un "waydroid upgrade".
+# The .rc file is regenerated from the current vendor image, making it safe
+# to re-run after "waydroid upgrade".
 #
-# Uso: ./waydroid-rdrand-fix.sh [--check|--dry-run|--remove] [--restart] [vendor.img]
+# Usage: ./waydroid-rdrand-fix.sh [--check|--dry-run|--remove] [--restart] [vendor.img]
 #
 set -euo pipefail
 
@@ -33,53 +33,53 @@ die() {
 
 usage() {
     cat <<'EOF'
-Uso: waydroid-rdrand-fix.sh [opciones] [ruta-vendor.img]
+Usage: waydroid-rdrand-fix.sh [options] [path-to-vendor.img]
 
-Opciones:
-  --check      Solo comprobar. Sale 0 si el overlay esta al dia o no hace
-               falta, 1 si hay que actuar y 2 si hay un error.
-  --dry-run    Generar y mostrar los cambios sin instalar nada.
-  --remove     Eliminar el overlay y dejar de aplicar el workaround.
-  --restart    Tras instalar o eliminar, detener la sesion y reiniciar el
-               contenedor.
-  -h, --help   Mostrar esta ayuda.
+Options:
+  --check      Check status only. Exits 0 if the overlay is up to date or not
+               needed, 1 if action is required, and 2 on error.
+  --dry-run    Generate and show changes without installing anything.
+  --remove     Remove the overlay and stop applying the workaround.
+  --restart    Stop the Waydroid session and restart the container after
+               installing or removing.
+  -h, --help   Show this help message.
 
-Sin opciones instala (o actualiza) el overlay. Si ya coincide, no hace nada.
-La imagen por defecto es /var/lib/waydroid/images/vendor.img y se puede
-cambiar con el argumento posicional o con WAYDROID_VENDOR_IMG.
+Without options, installs (or updates) the overlay. Does nothing if already up to date.
+Default image path is /var/lib/waydroid/images/vendor.img, which can be overridden
+via positional argument or the WAYDROID_VENDOR_IMG environment variable.
 
-Ejecutalo como tu usuario normal (no con sudo); pedira contrasena solo para
-escribir en el overlay o reiniciar el servicio.
+Run as a regular user (not via sudo); you will be prompted for your password
+only when writing to the overlay directory or restarting the service.
 EOF
 }
 
 need_sudo() {
-    command -v sudo >/dev/null 2>&1 || die "se necesita sudo para $1"
+    command -v sudo >/dev/null 2>&1 || die "sudo is required to $1"
 }
 
 restart_container() {
-    need_sudo "reiniciar el contenedor"
-    printf '%s\n' 'Deteniendo la sesion de Waydroid...'
+    need_sudo "restart the container"
+    printf '%s\n' 'Stopping Waydroid session...'
     if command -v waydroid >/dev/null 2>&1; then
         waydroid session stop >/dev/null 2>&1 || true
     fi
-    printf '%s\n' 'Reiniciando waydroid-container...'
+    printf '%s\n' 'Restarting waydroid-container...'
     sudo systemctl restart waydroid-container
-    printf '%s\n' 'Hecho. Arranca la sesion con: waydroid session start'
+    printf '%s\n' 'Done. Start your session with: waydroid session start'
 }
 
 print_verification() {
     cat <<'EOF'
 
-Verificacion tras arrancar:
+Verification after starting session:
   journalctl -b --since '5 min ago' | grep -E 'CRNGT|boringssl_self_test'
-Exito: "exited with status 0" y ninguna linea "CRNGT failed.".
+Expected: "exited with status 0" and no "CRNGT failed." lines.
 EOF
 }
 
 set_mode() {
     if [[ -n "$MODE_SET" && "$MODE_SET" != "$1" ]]; then
-        die "no combines --check, --dry-run y --remove entre si"
+        die "cannot combine --check, --dry-run, and --remove"
     fi
     MODE="$1"
     MODE_SET="$1"
@@ -93,39 +93,39 @@ while (($#)); do
         --restart) RESTART=1 ;;
         -h|--help) usage; exit 0 ;;
         --)        shift; POSITIONAL+=("$@"); break ;;
-        -*)        die "opcion desconocida: $1 (usa --help)" ;;
+        -*)        die "unknown option: $1 (use --help)" ;;
         *)         POSITIONAL+=("$1") ;;
     esac
     shift
 done
 
 if ((${#POSITIONAL[@]} > 1)); then
-    die "demasiados argumentos; solo se admite una ruta de vendor.img"
+    die "too many arguments; only one vendor.img path is accepted"
 elif ((${#POSITIONAL[@]} == 1)); then
     VENDOR_IMG="${POSITIONAL[0]}"
 fi
 
 if [[ ${EUID} -eq 0 ]]; then
-    die "ejecuta el script como tu usuario normal, no como root"
+    die "run this script as your regular user, not as root"
 fi
 
 # ---------------------------------------------------------------------------
-# Modo --remove: no necesita leer la imagen.
+# --remove mode: does not need to inspect the image.
 # ---------------------------------------------------------------------------
 if [[ $MODE == 'remove' ]]; then
     if [[ -e "$DEST" ]]; then
-        need_sudo "eliminar el overlay"
-        printf 'Eliminando %s ...\n' "$DEST"
+        need_sudo "remove the overlay"
+        printf 'Removing %s ...\n' "$DEST"
         sudo rm -f -- "$DEST"
-        [[ ! -e "$DEST" ]] || die "no pude eliminar $DEST"
-        printf '%s\n' 'Overlay eliminado.'
+        [[ ! -e "$DEST" ]] || die "failed to remove $DEST"
+        printf '%s\n' 'Overlay removed.'
     else
-        printf 'No hay overlay instalado (%s no existe).\n' "$DEST"
+        printf 'No overlay installed (%s does not exist).\n' "$DEST"
     fi
 
     if waydroid status 2>/dev/null | grep -qE '^(Session|Container):[[:space:]]+RUNNING'; then
-        printf '%s\n' 'Aviso: el contenedor esta en marcha; el cambio se aplicara al reiniciarlo.'
-        [[ $RESTART -eq 0 ]] && printf '%s\n' 'Puedes usar --remove --restart.'
+        printf '%s\n' 'Warning: container is currently running; changes will apply on restart.'
+        [[ $RESTART -eq 0 ]] && printf '%s\n' 'You can run with --remove --restart.'
     fi
     [[ $RESTART -eq 1 ]] && restart_container
     print_verification
@@ -133,12 +133,12 @@ if [[ $MODE == 'remove' ]]; then
 fi
 
 # ---------------------------------------------------------------------------
-# Instalar / comprobar.
+# Install / check mode.
 # ---------------------------------------------------------------------------
-[[ -r "$VENDOR_IMG" ]] || die "no puedo leer la imagen: $VENDOR_IMG"
-[[ -f "$VENDOR_IMG" ]] || die "la ruta no es un archivo: $VENDOR_IMG"
-command -v debugfs >/dev/null 2>&1 || die "falta debugfs (paquete e2fsprogs)"
-command -v awk >/dev/null 2>&1 || die "falta awk"
+[[ -r "$VENDOR_IMG" ]] || die "cannot read image: $VENDOR_IMG"
+[[ -f "$VENDOR_IMG" ]] || die "path is not a regular file: $VENDOR_IMG"
+command -v debugfs >/dev/null 2>&1 || die "debugfs is missing (install e2fsprogs)"
+command -v awk >/dev/null 2>&1 || die "awk is missing"
 
 WORKDIR=$(mktemp -d "${TMPDIR:-/tmp}/waydroid-rdrand-fix.XXXXXX")
 trap 'rm -rf "$WORKDIR"' EXIT
@@ -146,59 +146,59 @@ trap 'rm -rf "$WORKDIR"' EXIT
 ORIG="$WORKDIR/original.rc"
 GEN="$WORKDIR/patched.rc"
 
-# Extraer el .rc original de la imagen (sin montarla).
+# Extract original .rc from the image (without mounting it).
 if ! debugfs -R "cat ${RC_PATH}" "$VENDOR_IMG" >"$ORIG" 2>"$WORKDIR/debugfs.err"; then
     cat "$WORKDIR/debugfs.err" >&2
-    die "no pude extraer ${RC_PATH} de $VENDOR_IMG"
+    die "failed to extract ${RC_PATH} from $VENDOR_IMG"
 fi
 
 if [[ ! -s "$ORIG" ]]; then
-    printf 'No encontre %s en %s.\n' "$RC_PATH" "$VENDOR_IMG" >&2
+    printf 'Could not find %s in %s.\n' "$RC_PATH" "$VENDOR_IMG" >&2
     if [[ -e "$DEST" ]]; then
-        printf 'AVISO: existe un overlay que podria reintroducir ese .rc: %s\n' "$DEST" >&2
-        printf 'Si la imagen ya no lo usa, quitalo con: %s --remove\n' "$0" >&2
+        printf 'WARNING: an existing overlay might reintroduce that .rc: %s\n' "$DEST" >&2
+        printf 'If the image no longer uses it, remove it with: %s --remove\n' "$0" >&2
     fi
-    die "revisa la imagen; no se ha tocado el overlay"
+    die "please inspect the image; overlay was not modified"
 fi
 
-# La imagen ya trae un workaround propio.
+# Check if the image already includes its own workaround.
 if grep -q 'OPENSSL_ia32cap' "$ORIG"; then
     if grep -qF "OPENSSL_ia32cap $CAP" "$ORIG"; then
-        printf 'La imagen ya incluye este mismo workaround (%s).\n' "$CAP"
+        printf 'Image already includes this exact workaround (%s).\n' "$CAP"
         if [[ ! -e "$DEST" ]]; then
-            printf '%s\n' 'No hace falta overlay; no se instala nada.'
+            printf '%s\n' 'No overlay needed; nothing installed.'
             exit 0
         fi
         if cmp -s "$ORIG" "$DEST"; then
-            printf 'El overlay es identico al .rc de la imagen: redundante pero inocuo.\n'
-            printf 'Puedes quitarlo con: %s --remove\n' "$0"
+            printf 'Overlay is identical to image .rc: redundant but harmless.\n'
+            printf 'You can remove it with: %s --remove\n' "$0"
             exit 0
         fi
-        printf 'AVISO: el overlay contiene otra version y oculta el .rc de la imagen.\n' >&2
-        printf 'Quitalo con: %s --remove\n' "$0" >&2
+        printf 'WARNING: overlay differs and shadows the upstream image .rc.\n' >&2
+        printf 'Remove it with: %s --remove\n' "$0" >&2
         exit 1
     fi
 
-    printf 'La imagen ya define OPENSSL_ia32cap, pero con otro valor:\n' >&2
+    printf 'Image already defines OPENSSL_ia32cap, but with a different value:\n' >&2
     grep -n 'OPENSSL_ia32cap' "$ORIG" >&2 || true
-    die "revisalo manualmente; no se ha tocado el overlay"
+    die "manual review required; overlay was not modified"
 fi
 
 if ! grep -qE '^service[[:space:]]+boringssl_self_test' "$ORIG"; then
-    printf 'La imagen no define servicios boringssl_self_test en %s.\n' "$RC_PATH" >&2
-    printf 'Puede que el archivo haya cambiado de ruta o que ya no haga falta el workaround.\n' >&2
+    printf 'Image does not define boringssl_self_test services in %s.\n' "$RC_PATH" >&2
+    printf 'The file path may have changed or the workaround may no longer be needed.\n' >&2
     if [[ -e "$DEST" ]]; then
-        printf 'AVISO: el overlay existente podria reintroducir un .rc obsoleto: %s\n' "$DEST" >&2
-        printf 'Revisalo y, si procede, quitalo con: %s --remove\n' "$0" >&2
+        printf 'WARNING: existing overlay could reintroduce an obsolete .rc: %s\n' "$DEST" >&2
+        printf 'Review and remove if appropriate with: %s --remove\n' "$0" >&2
     fi
     exit 2
 fi
 
-# Generar el .rc parcheado:
-#   - accion early-init con export global (init lo hereda a los servicios)
-#   - setenv por servicio, por si el orden de arranque cambia
+# Generate patched .rc:
+#   - early-init action with global export (inherited by init services)
+#   - per-service setenv in case boot ordering changes
 {
-    printf '%s\n' '# Workaround: RDRAND no es fiable en este AMD Zen; forzar getrandom.'
+    printf '%s\n' '# Workaround: RDRAND is unreliable on this AMD Zen CPU; force getrandom.'
     printf '%s\n' 'on early-init'
     printf '    export OPENSSL_ia32cap %s\n' "$CAP"
     printf '\n'
@@ -213,12 +213,12 @@ fi
 } >"$GEN"
 
 grep -qxF "    export OPENSSL_ia32cap $CAP" "$GEN" \
-    || die "fallo al generar la accion export"
+    || die "failed to generate export action"
 
 SERVICES=$(grep -cE '^service[[:space:]]+boringssl_self_test' "$ORIG" || true)
 SETENVS=$(grep -cE '^    setenv OPENSSL_ia32cap ' "$GEN" || true)
 [[ "$SERVICES" -gt 0 && "$SERVICES" -eq "$SETENVS" ]] \
-    || die "generacion inconsistente: $SERVICES servicios y $SETENVS setenv"
+    || die "generation mismatch: $SERVICES services vs $SETENVS setenv lines"
 
 NEEDS_INSTALL=1
 if [[ -f "$DEST" ]] && cmp -s "$GEN" "$DEST"; then
@@ -227,46 +227,46 @@ fi
 
 show_diff() {
     if [[ -f "$DEST" ]]; then
-        diff -u --label 'instalado' --label 'generado' "$DEST" "$GEN" || true
+        diff -u --label 'installed' --label 'generated' "$DEST" "$GEN" || true
     else
-        printf '%s\n' '(no existe todavia; se crearia con este contenido clave)'
+        printf '%s\n' '(does not exist yet; would be created with these key lines)'
         grep -nE '^(on early-init|    export OPENSSL_ia32cap|service[[:space:]]+boringssl_self_test|    setenv OPENSSL_ia32cap)' "$GEN"
     fi
 }
 
 if [[ $MODE == 'check' ]]; then
     if [[ $NEEDS_INSTALL -eq 0 ]]; then
-        printf 'OK: %s esta actualizado.\n' "$DEST"
+        printf 'OK: %s is up to date.\n' "$DEST"
         exit 0
     fi
-    printf 'PENDIENTE: el overlay no existe o no coincide con la imagen actual.\n'
+    printf 'PENDING: overlay does not exist or does not match current image.\n'
     show_diff
     exit 1
 fi
 
 if [[ $MODE == 'dry' ]]; then
     if [[ $NEEDS_INSTALL -eq 0 ]]; then
-        printf 'Sin cambios: %s ya coincide.\n' "$DEST"
+        printf 'No changes: %s already matches.\n' "$DEST"
     else
-        printf 'Se instalaria en %s:\n' "$DEST"
+        printf 'Would install to %s:\n' "$DEST"
         show_diff
     fi
     exit 0
 fi
 
 if [[ $NEEDS_INSTALL -eq 0 ]]; then
-    printf 'Sin cambios: %s ya coincide con la imagen actual.\n' "$DEST"
+    printf 'No changes: %s already matches current image.\n' "$DEST"
 else
-    need_sudo "escribir en $DEST"
-    printf 'Instalando %s ...\n' "$DEST"
+    need_sudo "write to $DEST"
+    printf 'Installing %s ...\n' "$DEST"
     sudo install -D -m 0644 -o root -g root "$GEN" "$DEST"
-    cmp -s "$GEN" "$DEST" || die "la instalacion no coincide con lo generado"
-    printf 'Instalado. SHA256: %s\n' "$(sha256sum "$DEST" | awk '{print $1}')"
+    cmp -s "$GEN" "$DEST" || die "installed file does not match generated output"
+    printf 'Installed. SHA256: %s\n' "$(sha256sum "$DEST" | awk '{print $1}')"
 fi
 
 if waydroid status 2>/dev/null | grep -qE '^(Session|Container):[[:space:]]+RUNNING'; then
-    printf '%s\n' 'Aviso: el contenedor esta en marcha; el cambio se aplicara al reiniciarlo.'
-    [[ $RESTART -eq 0 ]] && printf '%s\n' 'Puedes usar --restart o reiniciar manualmente.'
+    printf '%s\n' 'Warning: container is currently running; changes will apply on restart.'
+    [[ $RESTART -eq 0 ]] && printf '%s\n' 'You can run with --restart or restart manually.'
 fi
 
 [[ $RESTART -eq 1 ]] && restart_container
